@@ -249,9 +249,10 @@
       </div>
 
       <!-- constellation panel -->
-      <div class="lg:col-span-5 relative min-h-[300px]">
+      <div class="lg:col-span-5 relative min-h-[340px]">
         <div class="ghost pointer-events-none absolute -right-2 -top-10 text-[150px] sm:text-[200px] select-none">SBR</div>
-        <svg class="constella absolute inset-0 h-full w-full" viewBox="0 0 400 420" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <div id="car3d" class="absolute inset-0 z-10" style="touch-action:pan-y"></div>
+        <svg id="carFallback" class="constella absolute inset-0 h-full w-full" viewBox="0 0 400 420" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           <!-- созвездие в форме автомобиля (side profile) -->
           <g stroke="rgba(245,192,66,.55)" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">
             <!-- контур кузова -->
@@ -288,7 +289,11 @@
             <circle class="cstar" cx="356" cy="164" r="1.4" style="animation-delay:1.8s"/>
           </g>
         </svg>
-        <div class="absolute bottom-2 right-2 font-mono text-[10px] tracking-widest text-ink/35 text-right leading-relaxed">
+        <p id="carHint" style="display:none" class="absolute top-2 left-2 z-20 font-mono text-[10px] tracking-widest text-gold/70 flex items-center gap-1.5 pointer-events-none">
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          ПОТЯНИТЕ, ЧТОБЫ ВРАЩАТЬ
+        </p>
+        <div class="absolute bottom-2 right-2 z-20 font-mono text-[10px] tracking-widest text-ink/35 text-right leading-relaxed pointer-events-none">
           FIG.01 / СОЗВЕЗДИЕ «АВТО»<br>«субару» = 昴 = звёздное скопление</div>
       </div>
     </div>
@@ -984,6 +989,7 @@
   </a>
 </div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 /* ===== Mobile nav ===== */
 const burger = document.getElementById('burger');
@@ -1106,6 +1112,136 @@ form.addEventListener('submit', (e) => {
   });
   document.getElementById('formOk').classList.remove('hidden');
 });
+
+/* ===== 3D constellation car (Three.js) ===== */
+(function () {
+  const mount = document.getElementById('car3d');
+  const fallback = document.getElementById('carFallback');
+  const hint = document.getElementById('carHint');
+  if (!mount || typeof THREE === 'undefined') return; // keep the 2D SVG fallback
+
+  let renderer;
+  try {
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const coarse = matchMedia('(pointer:coarse)').matches;
+
+    const scene = new THREE.Scene();
+    let W = mount.clientWidth || 400, H = mount.clientHeight || 360;
+    const camera = new THREE.PerspectiveCamera(34, W / H, 0.1, 100);
+    camera.position.set(0.1, 0.8, 6.6);
+    camera.lookAt(0, 0.45, 0);
+
+    renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(W, H);
+    const dom = renderer.domElement;
+    dom.style.cursor = 'grab';
+    dom.style.display = 'block';
+    mount.appendChild(dom);
+
+    const car = new THREE.Group();
+    scene.add(car);
+
+    // vertices of a low-poly car (facing +X)
+    const V = {
+      b_rl: [-1.75, 0.12, -0.72], b_fl: [1.75, 0.12, -0.72], b_fr: [1.75, 0.12, 0.72], b_rr: [-1.75, 0.12, 0.72],
+      t_rl: [-1.65, 0.62, -0.72], t_fl: [1.75, 0.62, -0.72], t_fr: [1.75, 0.62, 0.72], t_rr: [-1.65, 0.62, 0.72],
+      c_rl: [-1.05, 1.15, -0.60], c_fl: [0.45, 1.15, -0.60], c_fr: [0.45, 1.15, 0.60], c_rr: [-1.05, 1.15, 0.60]
+    };
+    const E = [
+      ['b_rl','b_fl'],['b_fl','b_fr'],['b_fr','b_rr'],['b_rr','b_rl'],
+      ['t_rl','t_fl'],['t_fl','t_fr'],['t_fr','t_rr'],['t_rr','t_rl'],
+      ['b_rl','t_rl'],['b_fl','t_fl'],['b_fr','t_fr'],['b_rr','t_rr'],
+      ['c_rl','c_fl'],['c_fl','c_fr'],['c_fr','c_rr'],['c_rr','c_rl'],
+      ['c_rl','t_rl'],['c_rr','t_rr'],['c_fl','t_fl'],['c_fr','t_fr']
+    ];
+
+    // edges
+    const linePos = [];
+    E.forEach(([a, b]) => { linePos.push(V[a][0], V[a][1], V[a][2], V[b][0], V[b][1], V[b][2]); });
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
+    car.add(new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color: 0xF5C042, transparent: true, opacity: 0.5 })));
+
+    // star sprite texture
+    const starTex = (function () {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grd.addColorStop(0, 'rgba(255,244,214,1)');
+      grd.addColorStop(0.28, 'rgba(245,192,66,0.85)');
+      grd.addColorStop(1, 'rgba(245,192,66,0)');
+      g.fillStyle = grd; g.beginPath(); g.arc(32, 32, 32, 0, Math.PI * 2); g.fill();
+      return new THREE.CanvasTexture(c);
+    })();
+
+    // points (stars at vertices + wheel hubs)
+    const ptsPos = [];
+    Object.values(V).forEach(v => ptsPos.push(v[0], v[1], v[2]));
+    const hubs = [[1.05,0.12,-0.72],[1.05,0.12,0.72],[-1.05,0.12,-0.72],[-1.05,0.12,0.72]];
+    hubs.forEach(v => ptsPos.push(v[0], v[1], v[2]));
+    const ptGeo = new THREE.BufferGeometry();
+    ptGeo.setAttribute('position', new THREE.Float32BufferAttribute(ptsPos, 3));
+    const ptMat = new THREE.PointsMaterial({ size: 0.34, map: starTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffffff, sizeAttenuation: true });
+    car.add(new THREE.Points(ptGeo, ptMat));
+
+    // wheels as rings
+    function wheel(cx, cz) {
+      const seg = 28, r = 0.36, arr = [];
+      for (let i = 0; i <= seg; i++) { const a = i / seg * Math.PI * 2; arr.push(cx + Math.cos(a) * r, 0.12 + Math.sin(a) * r, cz); }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+      return new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xF5C042, transparent: true, opacity: 0.62 }));
+    }
+    [[1.05,-0.72],[1.05,0.72],[-1.05,-0.72],[-1.05,0.72]].forEach(w => car.add(wheel(w[0], w[1])));
+
+    // interaction
+    let dragging = false, sx = 0, sy = 0, srY = 0, srX = 0;
+    let rotY = -0.6, rotX = 0.14;
+    const autoY = reduce ? 0 : 0.0032;
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+    function render() { car.rotation.y = rotY; car.rotation.x = rotX; renderer.render(scene, camera); }
+
+    dom.addEventListener('pointerdown', (e) => {
+      dragging = true; sx = e.clientX; sy = e.clientY; srY = rotY; srX = rotX;
+      dom.style.cursor = 'grabbing';
+      try { dom.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      rotY = srY + (e.clientX - sx) * 0.0085;
+      if (!coarse) rotX = clamp(srX + (e.clientY - sy) * 0.006, -0.5, 0.65);
+      if (reduce) render();
+    });
+    window.addEventListener('pointerup', () => { if (dragging) { dragging = false; dom.style.cursor = 'grab'; } });
+
+    const t0 = performance.now();
+    let raf;
+    function loop(t) {
+      if (!dragging) rotY += autoY;
+      ptMat.size = 0.30 + 0.055 * Math.sin((t - t0) * 0.0016);
+      render();
+      raf = requestAnimationFrame(loop);
+    }
+    if (reduce) render(); else raf = requestAnimationFrame(loop);
+
+    // resize
+    new ResizeObserver(() => {
+      W = mount.clientWidth || W; H = mount.clientHeight || H;
+      camera.aspect = W / H; camera.updateProjectionMatrix();
+      renderer.setSize(W, H); render();
+    }).observe(mount);
+
+    // 3D is live -> hide 2D fallback, show drag hint
+    if (fallback) fallback.style.display = 'none';
+    if (hint) hint.style.display = '';
+  } catch (err) {
+    if (renderer && renderer.domElement && renderer.domElement.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
+    if (fallback) fallback.style.display = ''; // fall back to 2D car
+    if (hint) hint.style.display = 'none';
+  }
+})();
 </script>
 </body>
 </html>
